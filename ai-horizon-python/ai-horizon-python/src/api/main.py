@@ -215,10 +215,14 @@ def expand_search_terms(query: str) -> str:
 limiter = Limiter(key_func=get_remote_address)
 
 # Initialize FastAPI
+api_docs_enabled = os.getenv("ENABLE_API_DOCS") == "1"
 app = FastAPI(
     title="AI Horizon API",
     description="Research portal for AI's impact on cybersecurity workforce",
     version="1.0.0",
+    docs_url="/docs" if api_docs_enabled else None,
+    redoc_url="/redoc" if api_docs_enabled else None,
+    openapi_url="/openapi.json" if api_docs_enabled else None,
 )
 
 # Register rate limit handler
@@ -839,8 +843,13 @@ async def serve_ui():
 
 
 @app.get("/api/health")
-async def health():
+async def health(x_admin_key: str = Header(None, alias="X-Admin-Key")):
     """Health check and API info."""
+    try:
+        await verify_admin_key(x_admin_key)
+    except Exception:
+        return {"status": "ok"}
+
     import os
     return {
         "name": "AI Horizon API",
