@@ -14,7 +14,7 @@ The project is part of NSF-funded research at California State University, San B
 | --- | --- |
 | **Explore cybersecurity roles** | Browse work roles and see how much evidence and how many learning resources are linked to each. |
 | **Search the evidence** | Find the papers, articles, and other sources instead of relying on an AI answer alone. |
-| **Ask the assistant** | Ask about roles, skills, and careers. Answers draw on the project's research collection. |
+| **Ask the assistant** | Ask about roles, skills, and careers. Answers draw on the project's research collection and link to sources in it. |
 | **Add research** | Submit a web page or YouTube link, or upload a PDF or Word document, for text extraction and classification. |
 | **Suggest related job tasks** | The model proposes tasks from the Department of Defense Cyber Workforce Framework (DCWF) for each item. A person should check them. |
 | **Keep collecting evidence** | Read chosen security news and blog feeds, skip duplicates, and send new articles through the same process. |
@@ -47,7 +47,7 @@ Some of the engineering work in this repository:
 - **Reading sources:** web pages, PDFs, Word files, and YouTube videos. Video text comes from captions first, with two fallbacks when captions are blocked.
 - **Safe link handling:** submitted links are checked so the server cannot be pointed at private network addresses.
 - **Protected admin routes:** administration needs a key, and the public health check returns only a status.
-- **Tests that run offline:** 64 tests cover feeds, duplicates, link checks, video text, and API privacy, with no API key needed.
+- **Tests that run offline:** they cover feeds, duplicates, link checks, video text, library filters, the assistant's search, and API privacy, with no API key needed.
 
 ## Run it locally
 
