@@ -62,7 +62,7 @@ def test_local_search_survives_empty_fields(main):
     found = main.search_local_evidence("triage", {"classification": "Replace"})
     assert [task["task_id"] for task in found] == ["T0123"]
     assert main.search_local_evidence("nothing like this", {}) == []
-    assert [entry["artifact_id"] for entry in main.search_evidence_store("alerts")] == ["a1"]
+    assert [entry["artifact_id"] for entry in main.search_evidence_store("triage")] == ["a1"]
 
 
 def test_assistant_context_never_says_none(main):
@@ -78,6 +78,7 @@ def test_assistant_context_never_says_none(main):
     ("What about t0123?", ["a1"]),
     ("Which tasks will AI replace?", ["a1"]),
     ("Courses for an analyst", ["a2", "a1"]),
+    ("Show me evidence for alerts", []),  # one word in the summary is not enough for a source
     ("What is the weather in Paris?", []),
     ("hello", []),
     ("", []),
@@ -125,3 +126,30 @@ def test_a_huge_message_never_reaches_the_ai(main, client, monkeypatch):
     assert client.post("/api/chat", json={"message": "a" * 4001}).status_code == 422
     assert client.post("/api/chat", json={"message": "a" * 4000}).status_code == 200
     assert len(asked) == 1
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("What about T0123?", True),
+    ("PR-VAM-001", True),
+    ("tell me about pr-vam", True),
+    ("Is 5020 safe?", True),
+    ("What changes in 2026?", False),
+    ("AI-led work", False),
+])
+def test_task_numbers_in_a_question(main, monkeypatch, question, expected):
+    tasks = [{"task_id": "PR-VAM-001-T0123"}, {"task_id": "5020"}]
+    monkeypatch.setattr(main, "evidence_store", [{"artifact_id": "b1", "title": "x", "dcwf_tasks": tasks}])
+    assert bool(main.search_evidence_store(question)) is expected
+
+
+def test_one_odd_entry_breaks_nothing(main, client, ask, monkeypatch):
+    """The AI fills these fields, so they can hold anything."""
+    odd = {"artifact_id": "odd", "title": "word " * 100, "classification": 1, "confidence": "high", "work_role": {"name": "x"},
+           "work_roles": [None, {"name": "x"}, "Analyst"], "dcwf_tasks": ["T0001", None, {"task_id": 7}], "key_findings": [{"finding": "x"}],
+           "ai_tools_mentioned": "ChatGPT", "rationale": ["a", "b"], "submission_type": "evidence", "stored_at": "2026-01-03"}
+    monkeypatch.setattr(main, "load_artifacts", lambda: [dict(odd), *map(dict, ENTRIES)])
+    main.load_evidence_store()
+    assert "word " * 41 not in main.build_context_from_evidence(main.evidence_store)  # a long title is cut for the AI
+    for path in ("resources", "skills", "stats", "roles", "search", "evidence/artifact/odd"):
+        assert client.get(f"/api/{path}").status_code == 200, path
+    assert ask("What about T0001 for an analyst?", lambda request: SimpleNamespace(text="ok"))["output"] == "ok"

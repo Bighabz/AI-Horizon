@@ -260,12 +260,34 @@ EVIDENCE_STORE_PATH = Path(__file__).parent.parent.parent / "evidence_store.json
 evidence_store: list[dict] = []  # In-memory cache of evidence
 
 
+def clean_entry(entry: dict) -> dict:
+    """Bring the fields that the AI fills in into their expected shape, so that one odd entry cannot break a page."""
+    def as_list(value):
+        return value if isinstance(value, list) else [value] if value else []
+
+    for field in ("work_role", "classification"):
+        entry[field] = str(entry[field]) if entry.get(field) else None
+    for field in ("work_roles", "key_findings", "ai_tools_mentioned"):
+        entry[field] = [str(item) for item in as_list(entry.get(field)) if item]
+    entry["dcwf_tasks"] = [
+        {**task, "task_id": str(task["task_id"]) if task.get("task_id") else None} if isinstance(task, dict) else {"task_id": str(task)}
+        for task in as_list(entry.get("dcwf_tasks")) if task
+    ]
+    entry["title"] = str(entry.get("title") or "Untitled")
+    entry["rationale"] = str(entry.get("rationale") or "")
+    try:
+        entry["confidence"] = float(entry.get("confidence") or 0)
+    except (TypeError, ValueError):
+        entry["confidence"] = 0.0
+    return entry
+
+
 def load_evidence_store():
     """Load evidence store from PostgreSQL (primary) or JSON file (fallback)."""
     global evidence_store
     try:
         # Try PostgreSQL first
-        evidence_store = load_artifacts()
+        evidence_store = [clean_entry(entry) for entry in load_artifacts()]
         if evidence_store:
             logger.info(f"Loaded {len(evidence_store)} artifacts from PostgreSQL")
             return
@@ -276,7 +298,7 @@ def load_evidence_store():
     if EVIDENCE_STORE_PATH.exists():
         try:
             with open(EVIDENCE_STORE_PATH, 'r', encoding='utf-8') as f:
-                evidence_store = json.load(f)
+                evidence_store = [clean_entry(entry) for entry in json.load(f)]
             logger.info(f"Loaded {len(evidence_store)} artifacts from JSON file")
         except Exception as e:
             logger.error(f"Failed to load evidence store: {e}")
@@ -320,6 +342,7 @@ def add_to_evidence_store(artifact_data: dict) -> bool:
     global evidence_store
     try:
         logger.info(f"Adding artifact to evidence store: {artifact_data.get('artifact_id')}")
+        clean_entry(artifact_data)
 
         # Save to Supabase
         supabase_success = save_artifact(artifact_data)
@@ -347,8 +370,17 @@ FILLER_WORDS = frozenset(
     "source sources task tasks tell than that the their them there these they this to use using vs want was we what when "
     "where which who why will with work workforce would you your".split()
 )
-# T0123, AN-T1019 or AN-TWA
-TASK_ID = re.compile(r"\b(?:[A-Z]{2}-[A-Z]?|[A-Z])\d{3,5}\b|\b[A-Z]{2}-[A-Z]{2,3}\b")
+
+
+def dashed(text: str) -> str:
+    """PR-VAM-001_T0123 becomes -PR-VAM-001-T0123-, so a part of a task number can be found without cutting it in two."""
+    return "-" + re.sub(r"[^A-Z0-9]+", "-", text.upper()).strip("-") + "-"
+
+
+def named_tasks(question: str) -> list[str]:
+    """The task numbers and role codes in a question, such as T0123, 5020, PR-VAM-001 or AN-TWA."""
+    words = re.findall(r"[A-Z0-9]+(?:[-._][A-Z0-9]+)*", question.upper())
+    return [dashed(word) for word in words if (len(word) > 3 and re.search(r"\d", word)) or re.fullmatch(r"[A-Z]{2}-[A-Z]{2,4}", word)]
 
 
 def topic_words(text: str) -> set[str]:
@@ -361,21 +393,22 @@ def search_evidence_store(query: str, limit: int = 5) -> list[dict]:
     """
     Find the entries of the evidence store that fit a question, best first.
 
-    A task ID in the question counts most. Then each topic word counts: 3 points in the title, classification or
-    work roles, 2 in a task name, 1 in the summary. From three topic words on, an entry has to share two of them.
+    A task number in the question counts most. Then each topic word counts: 3 points in the title, classification or
+    work roles, 2 in a task name, 1 in the summary. From three topic words on, an entry has to share two of them, and
+    words from the summary alone are not enough.
     """
-    task_ids = TASK_ID.findall(query.upper())
+    wanted = named_tasks(query)
     asked = topic_words(query)
     needed = 1 if len(asked) < 3 else 2
     results = []
 
     for artifact in evidence_store:
-        tasks = [task if isinstance(task, dict) else {"task_id": str(task)} for task in artifact.get("dcwf_tasks") or []]
-        score = 10 * sum(any(wanted in (task.get("task_id") or "").upper() for wanted in task_ids) for task in tasks)
+        tasks = artifact.get("dcwf_tasks") or []
+        score = 10 * sum(any(number in dashed(task.get("task_id") or "") for number in wanted) for task in tasks)
 
         shared = set()
         for points, texts in (
-            (3, [artifact.get("title"), artifact.get("classification"), *(artifact.get("work_roles") or [])]),
+            (3, [(artifact.get("title") or "")[:200], artifact.get("classification"), *(artifact.get("work_roles") or [])]),
             (2, [task.get("task_name") for task in tasks]),
             (1, [artifact.get("rationale"), (artifact.get("content") or "")[:2000], *(artifact.get("key_findings") or [])]),
         ):
@@ -383,7 +416,7 @@ def search_evidence_store(query: str, limit: int = 5) -> list[dict]:
             score += points * len(found)
             shared |= found
 
-        if score >= 10 or len(shared) >= needed:
+        if score >= 10 or (len(shared) >= needed and score > len(shared)):
             results.append((score, artifact))
 
     results.sort(key=lambda result: result[0], reverse=True)
@@ -394,7 +427,7 @@ def list_evidence(entries: list[dict]) -> str:
     """The found entries as a short list, for the moments when the AI does not answer."""
     lines = []
     for number, entry in enumerate(entries, 1):
-        lines.append(f"**{number}. {entry.get('title') or 'Untitled'}** ({entry.get('classification') or 'Learning resource'})")
+        lines.append(f"**{number}. {(entry.get('title') or 'Untitled')[:200]}** ({entry.get('classification') or 'Learning resource'})")
         if entry.get("rationale"):
             lines.append(f"   {entry['rationale'][:150]}...")
     return "\n".join(lines)
@@ -408,7 +441,7 @@ def build_context_from_evidence(relevant_evidence: list[dict]) -> str:
     context_parts = ["\n\n## Local Evidence Context\nThe following artifacts from our evidence store are relevant to this query:\n"]
 
     for i, artifact in enumerate(relevant_evidence, 1):
-        context_parts.append(f"\n### Evidence {i}: {artifact.get('title') or 'Untitled'}")
+        context_parts.append(f"\n### Evidence {i}: {(artifact.get('title') or 'Untitled')[:200]}")
         if artifact.get('classification'):  # learning resources have none
             context_parts.append(f"- **Classification**: {artifact['classification']}")
             context_parts.append(f"- **Confidence**: {artifact.get('confidence') or 0:.0%}")
@@ -420,9 +453,7 @@ def build_context_from_evidence(relevant_evidence: list[dict]) -> str:
         if dcwf_tasks:
             task_strs = []
             for task in dcwf_tasks[:3]:  # Limit to 3 tasks per artifact
-                if not isinstance(task, dict):
-                    task_strs.append(str(task))
-                elif task.get('task_id'):
+                if task.get('task_id'):
                     task_strs.append(f"{task['task_id']}: {task.get('task_name') or 'N/A'}")
             if task_strs:
                 context_parts.append(f"- **Related DCWF Tasks**: {', '.join(task_strs)}")
@@ -934,11 +965,13 @@ async def chat(request: Request, chat_request: ChatRequest):
     # =========================================================================
     # LOCAL RAG: Search evidence store for relevant context
     # =========================================================================
-    local_context = ""
-    relevant_evidence = search_evidence_store(current_message, limit=5)
-    if relevant_evidence:
+    relevant_evidence, local_context = [], ""
+    try:
+        relevant_evidence = search_evidence_store(current_message, limit=5)
         local_context = build_context_from_evidence(relevant_evidence)
         logger.info("Found %d relevant artifacts for a chat request", len(relevant_evidence))
+    except Exception as e:  # the assistant can answer without the evidence store
+        logger.error("Evidence search failed: %s", e)
 
     # Build augmented system prompt with local context
     augmented_system_prompt = CHAT_SYSTEM_PROMPT
@@ -1404,7 +1437,7 @@ async def submit_artifact(
                 is_duplicate=True,
                 is_relevant=True,  # Existing entries were relevant
                 stored=False,  # Not stored again
-                message=f"This URL was already submitted on {existing.get('stored_at', 'unknown date')}. Classification: {existing.get('classification', 'Unknown')}",
+                message=f"This URL was already submitted on {existing.get('stored_at', 'unknown date')}. Classification: {existing.get('classification') or 'Learning resource'}",
                 classification={
                     "classification": existing.get("classification"),
                     "confidence": existing.get("confidence"),
