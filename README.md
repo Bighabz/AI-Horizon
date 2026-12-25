@@ -47,7 +47,7 @@ Some of the engineering work in this repository:
 - **Reading sources:** web pages, PDFs, Word files, and YouTube videos. Video text comes from captions first, with two fallbacks when captions are blocked.
 - **Safe link handling:** submitted links are checked so the server cannot be pointed at private network addresses.
 - **Protected admin routes:** administration needs a key, and the public health check returns only a status.
-- **Tests that run offline:** 63 tests cover feeds, duplicates, link checks, video text, and API privacy, with no API key needed.
+- **Tests that run offline:** 64 tests cover feeds, duplicates, link checks, video text, and API privacy, with no API key needed.
 
 ## Run it locally
 

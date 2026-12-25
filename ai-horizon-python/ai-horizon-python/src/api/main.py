@@ -1924,7 +1924,8 @@ async def get_artifact_detail(artifact_id: str):
 
 
 @app.get("/api/evidence/{task_id}")
-async def get_evidence(task_id: str):
+@limiter.limit("20/minute")
+async def get_evidence(request: Request, task_id: str):
     """
     Get all evidence/social proof for a specific DCWF task.
     """

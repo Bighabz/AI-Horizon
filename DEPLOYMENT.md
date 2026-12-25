@@ -9,8 +9,6 @@
 | Document search | Gemini File Search | Three stores: framework tasks, evidence, and learning resources |
 | Website | Separate private repository (Next.js) | The same server: [aihorizonproject.com](https://www.aihorizonproject.com/) |
 
-The project ran on Railway and Vercel until November 2026. The `railway.toml`, `nixpacks.toml`, `Procfile`, and `RAILWAY_DEPLOY.md` files are left over from that setup.
-
 ## Environment settings
 
 | Variables | Purpose |
