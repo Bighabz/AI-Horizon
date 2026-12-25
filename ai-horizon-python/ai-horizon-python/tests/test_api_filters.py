@@ -1,5 +1,6 @@
 """Entries can have empty fields (no classification, a task without an id). Filters and search must still answer."""
 import importlib
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -70,3 +71,57 @@ def test_assistant_context_never_says_none(main):
     assert "**Classification**: Replace" in context and "**Confidence**: 90%" in context
     assert context.count("**Classification**") == 1  # learning resources have no classification
     assert "T0123: Triage" in context and "Untitled" in context
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("Show me the evidence for alert triage", ["a1"]),
+    ("What about t0123?", ["a1"]),
+    ("Which tasks will AI replace?", ["a1"]),
+    ("Courses for an analyst", ["a2", "a1"]),
+    ("What is the weather in Paris?", []),
+    ("hello", []),
+    ("", []),
+])
+def test_assistant_finds_entries_by_words(main, question, expected):
+    assert [entry["artifact_id"] for entry in main.search_evidence_store(question)] == expected
+
+
+@pytest.fixture
+def ask(main, client, monkeypatch):
+    def send(question, gemini):
+        main.evidence_store[1]["source_url"] = "https://example.org/course"
+        monkeypatch.setattr(main, "client", object())
+        monkeypatch.setattr(main, "call_with_retry", gemini)
+        response = client.post("/api/chat", json={"message": question})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    return send
+
+
+def test_answer_names_its_sources(ask):
+    answer = ask("Is there a course for an analyst?", lambda request: SimpleNamespace(text="Yes, one."))
+    assert answer["output"] == "Yes, one."
+    assert answer["sources"] == ["https://example.org/course"]
+
+
+@pytest.mark.parametrize("problem", ["empty", "limit", "error"])
+def test_entries_are_listed_when_the_ai_does_not_answer(main, ask, problem):
+    def gemini(request):
+        if problem == "empty":
+            return SimpleNamespace(text="")
+        raise main.RateLimitError("limit") if problem == "limit" else RuntimeError("broken")
+
+    answer = ask("Is there a course for an analyst?", gemini)
+    assert "A course" in answer["output"] and "Learning resource" in answer["output"]
+    assert "None" not in answer["output"]
+    assert answer["sources"] == ["https://example.org/course"]
+
+
+def test_a_huge_message_never_reaches_the_ai(main, client, monkeypatch):
+    asked = []
+    monkeypatch.setattr(main, "client", object())
+    monkeypatch.setattr(main, "call_with_retry", lambda request: asked.append(1) or SimpleNamespace(text="ok"))
+    assert client.post("/api/chat", json={"message": "a" * 4001}).status_code == 422
+    assert client.post("/api/chat", json={"message": "a" * 4000}).status_code == 200
+    assert len(asked) == 1

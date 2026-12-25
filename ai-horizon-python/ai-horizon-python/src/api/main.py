@@ -340,102 +340,64 @@ def add_to_evidence_store(artifact_data: dict) -> bool:
         return False
 
 
+# Words that do not say what a question is about
+FILLER_WORDS = frozenset(
+    "a about ai all an and any are as at be by can could create cyber cybersecurity dcwf do does evidence explain find for "
+    "from get give help how in into is it job jobs know me must my need of on or our role roles search security should show "
+    "source sources task tasks tell than that the their them there these they this to use using vs want was we what when "
+    "where which who why will with work workforce would you your".split()
+)
+# T0123, AN-T1019 or AN-TWA
+TASK_ID = re.compile(r"\b(?:[A-Z]{2}-[A-Z]?|[A-Z])\d{3,5}\b|\b[A-Z]{2}-[A-Z]{2,3}\b")
+
+
+def topic_words(text: str) -> set[str]:
+    """The words that say what a text is about: lower case, no filler words, no plural s."""
+    words = [word for word in re.findall(r"[a-z0-9]+", text.lower()) if len(word) > 1 and word not in FILLER_WORDS]
+    return {word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word for word in words}
+
+
 def search_evidence_store(query: str, limit: int = 5) -> list[dict]:
     """
-    Search local evidence store for relevant artifacts.
+    Find the entries of the evidence store that fit a question, best first.
 
-    Looks for matches in:
-    - DCWF task IDs (e.g., AN-T1019)
-    - Keywords in title, content, rationale
-    - Work roles
-    - Classification types
+    A task ID in the question counts most. Then each topic word counts: 3 points in the title, classification or
+    work roles, 2 in a task name, 1 in the summary. From three topic words on, an entry has to share two of them.
     """
-    if not evidence_store:
-        return []
-
-    query_lower = query.lower()
+    task_ids = TASK_ID.findall(query.upper())
+    asked = topic_words(query)
+    needed = 1 if len(asked) < 3 else 2
     results = []
 
-    # Extract DCWF task IDs from query (pattern like XX-Txxxx or XX-XXX)
-    dcwf_pattern = re.compile(r'\b([A-Z]{2}-[A-Z]?\d{3,5}|[A-Z]{2}-[A-Z]{2,3})\b', re.IGNORECASE)
-    dcwf_ids = dcwf_pattern.findall(query.upper())
-
     for artifact in evidence_store:
-        score = 0
+        tasks = [task if isinstance(task, dict) else {"task_id": str(task)} for task in artifact.get("dcwf_tasks") or []]
+        score = 10 * sum(any(wanted in (task.get("task_id") or "").upper() for wanted in task_ids) for task in tasks)
 
-        # Check DCWF task IDs
-        artifact_tasks = artifact.get("dcwf_tasks") or []
-        for task in artifact_tasks:
-            task_id = (task.get("task_id") or "") if isinstance(task, dict) else str(task)
-            if any(dcwf_id in task_id.upper() for dcwf_id in dcwf_ids):
-                score += 10  # High priority for exact task ID match
+        shared = set()
+        for points, texts in (
+            (3, [artifact.get("title"), artifact.get("classification"), *(artifact.get("work_roles") or [])]),
+            (2, [task.get("task_name") for task in tasks]),
+            (1, [artifact.get("rationale"), (artifact.get("content") or "")[:2000], *(artifact.get("key_findings") or [])]),
+        ):
+            found = asked & topic_words(" ".join(text for text in texts if text))
+            score += points * len(found)
+            shared |= found
 
-        # Check title
-        title = (artifact.get("title") or "").lower()
-        if query_lower in title:
-            score += 5
-
-        # Check content (first 2000 chars)
-        content = (artifact.get("content") or "")[:2000].lower()
-        if query_lower in content:
-            score += 3
-
-        # Check rationale
-        rationale = (artifact.get("rationale") or "").lower()
-        if query_lower in rationale:
-            score += 2
-
-        # Check work roles
-        work_roles = artifact.get("work_roles") or []
-        for role in work_roles:
-            if query_lower in role.lower():
-                score += 3
-
-        # Check key findings
-        findings = artifact.get("key_findings") or []
-        for finding in findings:
-            if query_lower in finding.lower():
-                score += 2
-
-        # Check classification
-        classification = (artifact.get("classification") or "").lower()
-        if query_lower in classification:
-            score += 2
-
-        # Keyword matching for common terms
-        keywords = ["task", "evidence", "ai", "automation", "replace", "augment", "threat", "security"]
-        for keyword in keywords:
-            if keyword in query_lower and keyword in content:
-                score += 1
-
-        if score > 0:
+        if score >= 10 or len(shared) >= needed:
             results.append((score, artifact))
 
-    # Sort by score descending and return top results
-    results.sort(key=lambda x: x[0], reverse=True)
-    return [r[1] for r in results[:limit]]
+    results.sort(key=lambda result: result[0], reverse=True)
+    return [artifact for _, artifact in results[:limit]]
 
 
-def detect_evidence_query(message: str) -> bool:
-    """
-    Detect if user message is asking about evidence, tasks, or specific DCWF IDs.
-    """
-    message_lower = message.lower()
-
-    # Keywords that suggest evidence/task query
-    evidence_keywords = [
-        "task", "evidence", "proof", "artifact", "source",
-        "dcwf", "work role", "classification", "what tasks",
-        "which tasks", "show me", "find", "search for"
-    ]
-
-    # Check for DCWF task ID pattern
-    dcwf_pattern = re.compile(r'\b([A-Z]{2}-[A-Z]?\d{3,5}|[A-Z]{2}-[A-Z]{2,3})\b', re.IGNORECASE)
-    if dcwf_pattern.search(message):
-        return True
-
-    # Check for evidence keywords
-    return any(keyword in message_lower for keyword in evidence_keywords)
+def list_evidence(entries: list[dict]) -> str:
+    """The found entries as a short list, for the moments when the AI does not answer."""
+    lines = []
+    for number, entry in enumerate(entries, 1):
+        lines.append(f"**{number}. {entry.get('title') or 'Untitled'}** ({entry.get('classification') or 'Learning resource'})")
+        if entry.get("rationale"):
+            lines.append(f"   {entry['rationale'][:150]}...")
+    return "\n".join(lines)
 
 
 def build_context_from_evidence(relevant_evidence: list[dict]) -> str:
@@ -501,8 +463,8 @@ class ClassificationType(str, Enum):
 
 
 class ChatRequest(BaseModel):
-    message: str
-    session_id: Optional[str] = None
+    message: str = Field(max_length=4000)  # every question goes to a paid AI
+    session_id: Optional[str] = Field(default=None, max_length=100)
 
 
 class ChatResponse(BaseModel):
@@ -948,13 +910,10 @@ async def chat(request: Request, chat_request: ChatRequest):
     """
     RAG-powered chat endpoint.
 
-    Uses local evidence store + Gemini File Search to ground responses.
-    Local RAG flow:
-    1. Check for evidence-related keywords/DCWF task IDs in the query
-    2. If found, retrieve relevant artifacts from local evidence_store.json
-    3. Inject retrieved context into the system prompt
-    4. Call Gemini with augmented prompt
-    5. If Gemini fails, return friendly message with evidence count
+    1. Find the entries of the evidence store that fit the question
+    2. Add them to the system prompt, next to Gemini File Search
+    3. Return the answer with the addresses of these entries as sources
+    4. If Gemini does not answer, return the entries as a list
     """
     if not client:
         raise HTTPException(status_code=500, detail="Gemini client not configured")
@@ -976,13 +935,10 @@ async def chat(request: Request, chat_request: ChatRequest):
     # LOCAL RAG: Search evidence store for relevant context
     # =========================================================================
     local_context = ""
-    relevant_evidence = []
-
-    if detect_evidence_query(current_message):
-        relevant_evidence = search_evidence_store(current_message, limit=5)
-        if relevant_evidence:
-            local_context = build_context_from_evidence(relevant_evidence)
-            logger.info("Found %d relevant artifacts for a chat request", len(relevant_evidence))
+    relevant_evidence = search_evidence_store(current_message, limit=5)
+    if relevant_evidence:
+        local_context = build_context_from_evidence(relevant_evidence)
+        logger.info("Found %d relevant artifacts for a chat request", len(relevant_evidence))
 
     # Build augmented system prompt with local context
     augmented_system_prompt = CHAT_SYSTEM_PROMPT
@@ -1048,15 +1004,10 @@ async def chat(request: Request, chat_request: ChatRequest):
         # Handle empty response - use fallback with local evidence
         if not assistant_message.strip():
             if relevant_evidence:
-                # Provide evidence-based fallback
-                evidence_summary = f"I found {len(relevant_evidence)} piece(s) of evidence related to your query:\n\n"
-                for i, ev in enumerate(relevant_evidence, 1):
-                    evidence_summary += f"**{i}. {ev.get('title', 'Untitled')}**\n"
-                    evidence_summary += f"   - Classification: {ev.get('classification', 'Unknown')}\n"
-                    if ev.get('rationale'):
-                        evidence_summary += f"   - Summary: {(ev.get('rationale') or '')[:200]}...\n"
-                    evidence_summary += "\n"
-                assistant_message = f"I couldn't generate a full response right now, but here's what I found in our evidence store:\n\n{evidence_summary}"
+                assistant_message = (
+                    "I couldn't generate a full response right now, but here's what I found in our evidence store:\n\n"
+                    + list_evidence(relevant_evidence)
+                )
             else:
                 assistant_message = "I apologize, but I couldn't generate a response. This may be due to API rate limits. Please try again in a moment."
 
@@ -1077,12 +1028,10 @@ async def chat(request: Request, chat_request: ChatRequest):
         logger.warning(f"Chat rate limited: {e}")
         # Provide evidence-based fallback on rate limit
         if relevant_evidence:
-            evidence_summary = f"I'm currently rate-limited, but I found {len(relevant_evidence)} piece(s) of evidence related to your query:\n\n"
-            for i, ev in enumerate(relevant_evidence, 1):
-                evidence_summary += f"**{i}. {ev.get('title', 'Untitled')}** ({ev.get('classification', 'Unknown')})\n"
-                if ev.get('rationale'):
-                    evidence_summary += f"   {(ev.get('rationale') or '')[:150]}...\n"
-            evidence_summary += "\nPlease try again in a minute for a full AI-generated response."
+            evidence_summary = (
+                f"I'm currently rate-limited, but I found {len(relevant_evidence)} piece(s) of evidence related to your query:\n\n"
+                f"{list_evidence(relevant_evidence)}\n\nPlease try again in a minute for a full AI-generated response."
+            )
             return ChatResponse(
                 output=evidence_summary,
                 session_id=session_id,
@@ -1100,12 +1049,10 @@ async def chat(request: Request, chat_request: ChatRequest):
 
         # Provide evidence-based fallback on errors
         if relevant_evidence:
-            evidence_summary = f"I encountered an issue, but I found {len(relevant_evidence)} piece(s) of evidence related to your query:\n\n"
-            for i, ev in enumerate(relevant_evidence, 1):
-                evidence_summary += f"**{i}. {ev.get('title', 'Untitled')}** ({ev.get('classification', 'Unknown')})\n"
-                if ev.get('rationale'):
-                    evidence_summary += f"   {(ev.get('rationale') or '')[:150]}...\n"
-            evidence_summary += "\nPlease try again for a full AI-generated response."
+            evidence_summary = (
+                f"I encountered an issue, but I found {len(relevant_evidence)} piece(s) of evidence related to your query:\n\n"
+                f"{list_evidence(relevant_evidence)}\n\nPlease try again for a full AI-generated response."
+            )
             return ChatResponse(
                 output=evidence_summary,
                 session_id=session_id,
