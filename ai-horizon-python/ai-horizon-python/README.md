@@ -21,9 +21,9 @@ YouTube extraction first tries available captions, then an optional configured p
 | `EVIDENCE_STORE_NAME` | Research about AI's impact on tasks |
 | `RESOURCES_STORE_NAME` | Training and learning resources |
 
-`python scripts/setup_file_stores.py` creates the DCWF and evidence stores. It prints the evidence name as `ARTIFACTS_STORE_NAME`, an older name the backend still accepts; you can save that value as `EVIDENCE_STORE_NAME`. The helper creates empty stores. It does not load the full reference collection or create a resources store.
+`python scripts/setup_file_stores.py` creates the DCWF and evidence stores. It prints the evidence name as `ARTIFACTS_STORE_NAME`. Keep that name in `.env`: both the web service and the terminal commands read it. The helper creates empty stores. It does not load the full reference collection or create a resources store.
 
-The repository includes `DCWFMASTER.xlsx` and `resources.csv` at its root as reference material. Full research chat needs a configured and populated collection. The setup script's historical `import_dcwf.py` suggestion refers to a file that is not included; do not run that command.
+The repository includes `DCWFMASTER.xlsx` and `ai-horizon-resources.csv` at its root as reference material. Full research chat needs a configured and populated collection. The setup script's historical `import_dcwf.py` suggestion refers to a file that is not included; do not run that command.
 
 For basic local evidence storage, leave `DATABASE_URL` empty. Configure PostgreSQL for the feed ingestion workflow and a durable shared deployment. Set a new `ADMIN_API_KEY` before using protected administration endpoints.
 
@@ -36,7 +36,7 @@ python -m src.main classify --file path/to/document.pdf
 python -m src.main chat
 ```
 
-These commands use your model account and the collection settings in `.env`. For web requests and uploads, open the running service's `/docs` page to see the expected fields and try an endpoint.
+These commands use your model account and the collection settings in `.env`. For web requests and uploads, set `ENABLE_API_DOCS=1` in `.env`, restart the service, and open `/docs` to see the expected fields and try a route.
 
 ## Collect articles from feeds
 
@@ -64,7 +64,7 @@ python -m src.ingestion.run --limit 10
 | `POST /api/chat` | Ask the assistant. |
 | `GET /api/roles`, `/api/skills`, `/api/resources` | Explore roles, skills, and learning material. |
 
-See [DEPLOYMENT.md](../../DEPLOYMENT.md) and the live `/docs` page for the full route and configuration reference.
+See [DEPLOYMENT.md](../../DEPLOYMENT.md) for more routes and settings.
 
 ## Find the implementation
 
