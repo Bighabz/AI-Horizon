@@ -364,14 +364,14 @@ def search_evidence_store(query: str, limit: int = 5) -> list[dict]:
         score = 0
 
         # Check DCWF task IDs
-        artifact_tasks = artifact.get("dcwf_tasks", [])
+        artifact_tasks = artifact.get("dcwf_tasks") or []
         for task in artifact_tasks:
-            task_id = task.get("task_id", "") if isinstance(task, dict) else str(task)
+            task_id = (task.get("task_id") or "") if isinstance(task, dict) else str(task)
             if any(dcwf_id in task_id.upper() for dcwf_id in dcwf_ids):
                 score += 10  # High priority for exact task ID match
 
         # Check title
-        title = artifact.get("title", "").lower()
+        title = (artifact.get("title") or "").lower()
         if query_lower in title:
             score += 5
 
@@ -381,24 +381,24 @@ def search_evidence_store(query: str, limit: int = 5) -> list[dict]:
             score += 3
 
         # Check rationale
-        rationale = artifact.get("rationale", "").lower()
+        rationale = (artifact.get("rationale") or "").lower()
         if query_lower in rationale:
             score += 2
 
         # Check work roles
-        work_roles = artifact.get("work_roles", [])
+        work_roles = artifact.get("work_roles") or []
         for role in work_roles:
             if query_lower in role.lower():
                 score += 3
 
         # Check key findings
-        findings = artifact.get("key_findings", [])
+        findings = artifact.get("key_findings") or []
         for finding in findings:
             if query_lower in finding.lower():
                 score += 2
 
         # Check classification
-        classification = artifact.get("classification", "").lower()
+        classification = (artifact.get("classification") or "").lower()
         if query_lower in classification:
             score += 2
 
@@ -1166,9 +1166,9 @@ def count_evidence_for_task(task_id: str) -> int:
     task_id_upper = task_id.upper()
 
     for artifact in evidence_store:
-        dcwf_tasks = artifact.get("dcwf_tasks", [])
+        dcwf_tasks = artifact.get("dcwf_tasks") or []
         for task in dcwf_tasks:
-            artifact_task_id = task.get("task_id", "") if isinstance(task, dict) else str(task)
+            artifact_task_id = (task.get("task_id") or "") if isinstance(task, dict) else str(task)
             if task_id_upper in artifact_task_id.upper():
                 count += 1
                 break  # Count each artifact only once per task
@@ -1189,7 +1189,7 @@ def search_local_evidence(query: str, filters: dict, limit: int = 20) -> list[di
     for artifact in evidence_store:
         # Check filters
         if filters.get("classification"):
-            if artifact.get("classification", "").lower() != filters["classification"].lower():
+            if (artifact.get("classification") or "").lower() != filters["classification"].lower():
                 continue
 
         if filters.get("job_role"):
@@ -1226,12 +1226,12 @@ def search_local_evidence(query: str, filters: dict, limit: int = 20) -> list[di
                 continue
 
         # Extract DCWF tasks from this artifact
-        dcwf_tasks = artifact.get("dcwf_tasks", [])
+        dcwf_tasks = artifact.get("dcwf_tasks") or []
         for task in dcwf_tasks:
             if isinstance(task, dict):
-                task_id = task.get("task_id", "")
-                task_name = task.get("task_name", "")
-                impact = task.get("impact_description", "")
+                task_id = task.get("task_id") or ""
+                task_name = task.get("task_name") or ""
+                impact = task.get("impact_description") or ""
             else:
                 task_id = str(task)
                 task_name = ""
@@ -1252,10 +1252,10 @@ def search_local_evidence(query: str, filters: dict, limit: int = 20) -> list[di
                     task_id.lower(),
                     task_name.lower(),
                     impact.lower(),
-                    artifact.get("title", "").lower(),
-                    artifact.get("rationale", "").lower(),
+                    (artifact.get("title") or "").lower(),
+                    (artifact.get("rationale") or "").lower(),
                     (artifact.get("content") or "")[:2000].lower(),
-                    " ".join(artifact.get("key_findings", [])).lower(),
+                    " ".join(artifact.get("key_findings") or []).lower(),
                 ])
                 # Check if ANY query word matches
                 if not any(word in searchable for word in query_words):
@@ -1269,13 +1269,13 @@ def search_local_evidence(query: str, filters: dict, limit: int = 20) -> list[di
                     "classification": artifact.get("classification", "Augment"),
                     "confidence": artifact.get("confidence", 0.7),
                     "evidence_count": 1,
-                    "work_roles": list(artifact.get("work_roles", [])),
+                    "work_roles": list(artifact.get("work_roles") or []),
                 }
             else:
                 # Increment evidence count for this task
                 task_map[task_id]["evidence_count"] += 1
                 # Merge work roles
-                for role in artifact.get("work_roles", []):
+                for role in artifact.get("work_roles") or []:
                     if role not in task_map[task_id]["work_roles"]:
                         task_map[task_id]["work_roles"].append(role)
 
@@ -2100,7 +2100,7 @@ async def list_resources(
         if role:
             role_lower = role.lower()
             work_role = (artifact.get("work_role") or "").lower()
-            work_roles = [wr.lower() for wr in artifact.get("work_roles", [])]
+            work_roles = [wr.lower() for wr in (artifact.get("work_roles") or []) if wr]
             # Check exact match in work_role or work_roles list
             if role_lower != work_role and role_lower not in work_roles:
                 continue
@@ -2116,20 +2116,20 @@ async def list_resources(
 
         # DCWF task filter
         if dcwf_task:
-            dcwf_tasks = artifact.get("dcwf_tasks", [])
-            task_ids = [t.get("task_id", "") for t in dcwf_tasks]
+            dcwf_tasks = artifact.get("dcwf_tasks") or []
+            task_ids = [t.get("task_id") or "" for t in dcwf_tasks]
             if not any(dcwf_task.upper() in tid.upper() for tid in task_ids):
                 continue
 
         # Classification filter
         if classification:
-            artifact_cls = artifact.get("classification", "")
+            artifact_cls = artifact.get("classification") or ""
             if classification.lower() != artifact_cls.lower():
                 continue
 
         # Submission type filter (evidence vs resource)
         if submission_type:
-            artifact_submission_type = artifact.get("submission_type", "evidence")
+            artifact_submission_type = artifact.get("submission_type") or "evidence"
             if submission_type.lower() != artifact_submission_type.lower():
                 continue
 
@@ -2193,7 +2193,7 @@ async def list_skills():
 
     for artifact in evidence_store:
         # Get unique work roles for this artifact (deduplicate)
-        work_roles_set = set(artifact.get("work_roles", []))
+        work_roles_set = set(artifact.get("work_roles") or [])
         if artifact.get("work_role"):
             work_roles_set.add(artifact.get("work_role"))
         work_roles = list(work_roles_set)
