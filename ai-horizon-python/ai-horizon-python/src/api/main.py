@@ -29,7 +29,7 @@ from dotenv import load_dotenv
 env_path = Path(__file__).parent.parent.parent / ".env"
 load_dotenv(env_path, override=True)
 
-from fastapi import FastAPI, HTTPException, BackgroundTasks, File, UploadFile, Form, Depends, Header, Request
+from fastapi import FastAPI, HTTPException, BackgroundTasks, File, UploadFile, Form, Depends, Header, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
@@ -2061,12 +2061,12 @@ async def get_stats():
 
 @app.get("/api/resources")
 async def list_resources(
-    role: Optional[str] = None,
+    role: Optional[list[str]] = Query(None),
     resource_type: Optional[str] = None,
     difficulty: Optional[str] = None,
     is_free: Optional[bool] = None,
     dcwf_task: Optional[str] = None,
-    classification: Optional[str] = None,
+    classification: Optional[list[str]] = Query(None),
     submission_type: Optional[str] = None,
     query: Optional[str] = None,
     page: int = 1,
@@ -2077,12 +2077,12 @@ async def list_resources(
     Similar to theaihorizon.org/resources page.
 
     Args:
-        role: Filter by work role
+        role: Filter by work role (repeat it to allow several)
         resource_type: Filter by resource type (Video, Course, etc.)
         difficulty: Filter by difficulty level
         is_free: Filter by free/premium
         dcwf_task: Filter by DCWF task ID
-        classification: Filter by classification (Replace, Augment, Remain Human, New Task)
+        classification: Replace, Augment, Remain Human or New Task (repeat it to allow several)
         submission_type: Filter by submission type (evidence or resource)
         query: Text search in title and rationale
         page: Page number (1-indexed)
@@ -2094,15 +2094,14 @@ async def list_resources(
     offset = (page - 1) * limit
 
     results = []
+    wanted_roles = {r.lower() for r in role or [] if r}
+    wanted_classifications = {c.lower() for c in classification or [] if c}
 
     for artifact in evidence_store:
         # Apply filters - use exact match for role (case insensitive)
-        if role:
-            role_lower = role.lower()
-            work_role = (artifact.get("work_role") or "").lower()
-            work_roles = [wr.lower() for wr in (artifact.get("work_roles") or []) if wr]
-            # Check exact match in work_role or work_roles list
-            if role_lower != work_role and role_lower not in work_roles:
+        if wanted_roles:
+            artifact_roles = [artifact.get("work_role"), *(artifact.get("work_roles") or [])]
+            if not any(r and r.lower() in wanted_roles for r in artifact_roles):
                 continue
 
         if resource_type and artifact.get("resource_type") != resource_type:
@@ -2122,10 +2121,8 @@ async def list_resources(
                 continue
 
         # Classification filter
-        if classification:
-            artifact_cls = artifact.get("classification") or ""
-            if classification.lower() != artifact_cls.lower():
-                continue
+        if wanted_classifications and (artifact.get("classification") or "").lower() not in wanted_classifications:
+            continue
 
         # Submission type filter (evidence vs resource)
         if submission_type:
