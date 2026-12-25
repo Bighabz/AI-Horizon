@@ -446,9 +446,10 @@ def build_context_from_evidence(relevant_evidence: list[dict]) -> str:
     context_parts = ["\n\n## Local Evidence Context\nThe following artifacts from our evidence store are relevant to this query:\n"]
 
     for i, artifact in enumerate(relevant_evidence, 1):
-        context_parts.append(f"\n### Evidence {i}: {artifact.get('title', 'Untitled')}")
-        context_parts.append(f"- **Classification**: {artifact.get('classification', 'Unknown')}")
-        context_parts.append(f"- **Confidence**: {artifact.get('confidence', 0):.0%}")
+        context_parts.append(f"\n### Evidence {i}: {artifact.get('title') or 'Untitled'}")
+        if artifact.get('classification'):  # learning resources have none
+            context_parts.append(f"- **Classification**: {artifact['classification']}")
+            context_parts.append(f"- **Confidence**: {artifact.get('confidence') or 0:.0%}")
 
         if artifact.get('rationale'):
             context_parts.append(f"- **Rationale**: {artifact.get('rationale')}")
@@ -457,13 +458,14 @@ def build_context_from_evidence(relevant_evidence: list[dict]) -> str:
         if dcwf_tasks:
             task_strs = []
             for task in dcwf_tasks[:3]:  # Limit to 3 tasks per artifact
-                if isinstance(task, dict):
-                    task_strs.append(f"{task.get('task_id', 'N/A')}: {task.get('task_name', 'N/A')}")
-                else:
+                if not isinstance(task, dict):
                     task_strs.append(str(task))
-            context_parts.append(f"- **Related DCWF Tasks**: {', '.join(task_strs)}")
+                elif task.get('task_id'):
+                    task_strs.append(f"{task['task_id']}: {task.get('task_name') or 'N/A'}")
+            if task_strs:
+                context_parts.append(f"- **Related DCWF Tasks**: {', '.join(task_strs)}")
 
-        work_roles = artifact.get('work_roles', [])
+        work_roles = [role for role in artifact.get('work_roles') or [] if role]
         if work_roles:
             context_parts.append(f"- **Work Roles**: {', '.join(work_roles[:3])}")
 

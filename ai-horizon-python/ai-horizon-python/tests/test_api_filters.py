@@ -62,3 +62,11 @@ def test_local_search_survives_empty_fields(main):
     assert [task["task_id"] for task in found] == ["T0123"]
     assert main.search_local_evidence("nothing like this", {}) == []
     assert [entry["artifact_id"] for entry in main.search_evidence_store("alerts")] == ["a1"]
+
+
+def test_assistant_context_never_says_none(main):
+    context = main.build_context_from_evidence(main.evidence_store)
+    assert "None" not in context
+    assert "**Classification**: Replace" in context and "**Confidence**: 90%" in context
+    assert context.count("**Classification**") == 1  # learning resources have no classification
+    assert "T0123: Triage" in context and "Untitled" in context
